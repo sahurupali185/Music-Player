@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music Player</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{min-height:100vh;display:grid;place-items:center;padding:16px;background:#ffe3ef;font-family:system-ui,sans-serif;color:#6d1740}
+.player{width:100%;max-width:360px;background:#fff;border-radius:28px;padding:22px;text-align:center;box-shadow:0 14px 30px #d9548a55}
+.disc{width:150px;height:150px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;font-size:40px;background:repeating-radial-gradient(#4a1029 0 4px,#6d1740 5px 8px);animation:spin 4s linear infinite paused}
+.playing .disc{animation-play-state:running}
+@keyframes spin{to{transform:rotate(360deg)}}
+.row{display:flex;justify-content:center;align-items:center;gap:10px;margin-top:12px}
+input[type=range]{width:100%;accent-color:#c2185b}
+.times{display:flex;justify-content:space-between;font-size:.85rem}
+button{font:inherit;border:0;border-radius:30px;padding:10px 16px;background:#ffd1e3;color:#6d1740;cursor:pointer}
+#play{background:#c2185b;color:#fff;min-width:96px}
+ul{list-style:none;max-height:220px;overflow-y:auto;margin-top:14px;text-align:left}
+li button{width:100%;text-align:left;margin-top:6px;background:#fff5f9}
+li button.active{background:#ffc2da;font-weight:700}
+label{font-size:.9rem}
+body{background:linear-gradient(135deg,#ffd6e7,#e5d4ff,#ffe4cf,#ffd6e7);background-size:300% 300%;animation:flow 16s ease infinite}
+@keyframes flow{50%{background-position:100% 100%}}
+.player{background:#ffffffd9;backdrop-filter:blur(14px);border:1px solid #fff}
+.disc{width:min(200px,60vw);height:auto;aspect-ratio:1;overflow:hidden;border:6px solid #4a1029;box-shadow:0 10px 24px #6d174055}
+.disc img{width:100%;height:100%;object-fit:cover}
+.disc img[hidden],.disc img:not([hidden])+span{display:none}
+button{min-height:44px;transition:transform .15s,box-shadow .15s,filter .15s}
+button:active{transform:scale(.96)}
+button:focus-visible{outline:3px solid #7b3fe4;outline-offset:2px}
+@media (hover:hover){.row button:hover{transform:translateY(-3px);box-shadow:0 6px 14px #c2185b55;filter:brightness(1.06)}li button:hover{background:#ffe0ee;box-shadow:inset 0 0 0 2px #f48fb1}}
+ul{position:relative;padding:2px}
+li button.active,li button.active:hover{background:linear-gradient(90deg,#c2185b,#8e3fd1);color:#fff;font-weight:700}
+li button.active::before{content:"♪ ";}
+.playing li button.active::before{content:"▶ "}
+@media (max-width:420px){body{padding:8px}.player{padding:16px;border-radius:22px}.row{flex-wrap:wrap}#prev,#play,#next{flex:1;min-width:0}ul{max-height:260px}input[type=file]{max-width:100%}}
+@media (prefers-reduced-motion:reduce){body,.disc{animation:none}button{transition:none}}
+</style>
+</head>
+<body>
+<div class="player" id="player">
+  <div class="disc"><img id="art" alt="" hidden><span>🎵</span></div>
+  <h2 id="title"></h2>
+  <p id="artist"></p>
+  <input type="range" id="progress" min="0" max="100" value="0" aria-label="Song progress">
+  <div class="times"><span id="now">0:00</span><span id="total">0:00</span></div>
+  <div class="row">
+    <button id="prev">Prev</button>
+    <button id="play">Play</button>
+    <button id="next">Next</button>
+  </div>
+  <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="1" step="0.05" value="0.7"></div>
+  <div class="row"><label><input type="checkbox" id="auto" checked> Autoplay next song</label></div>
+  <ul id="list"></ul>
+  <p><small>Previews provided courtesy of <a href="https://music.apple.com" target="_blank">iTunes</a></small></p>
+  <div class="row"><label>Add your songs <input type="file" id="files" accept="audio/*" multiple></label></div>
+</div>
+<audio id="audio"></audio>
+<script>
+// Builds a short WAV tune from note numbers, so no mp3 files are needed
+function tune(notes, speed) {
+  const rate = 22050, len = Math.floor(rate * speed), size = notes.length * len;
+  const view = new DataView(new ArrayBuffer(44 + size * 2));
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + size * 2, true); text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, size * 2, true);
+  notes.forEach((n, k) => {
+    const freq = 440 * Math.pow(2, n / 12);
+    for (let i = 0; i < len; i++) {
+      const fade = Math.min(1, i / 300) * (1 - i / len);
+      view.setInt16(44 + (k * len + i) * 2, Math.sin(2 * Math.PI * freq * i / rate) * fade * 12000, true);
+    }
+  });
+  return URL.createObjectURL(new Blob([view], { type: "audio/wav" }));
+}
+const repeat = notes => [...notes, ...notes, ...notes, ...notes];
+
+const songs = [
+  { title: "Pink Morning", artist: "Demo Tunes", src: tune(repeat([3,7,10,15,10,7,5,8]), 0.4) },
+  { title: "Candy Dance",  artist: "Demo Tunes", src: tune(repeat([0,4,7,4,9,7,4,2]), 0.25) },
+  { title: "Sleepy Stars", artist: "Demo Tunes", src: tune(repeat([-9,-5,-2,3,-2,-5]), 0.65) }
+];
+
+// Put your mp3 in a "songs" folder, e.g. songs/kesariya.mp3 (spaces become -)
+[
+  "Kesariya|Arijit Singh",
+  "Tum Hi Ho|Arijit Singh",
+  "Apna Bana Le|Arijit Singh",
+  "Raataan Lambiyan|Jubin Nautiyal, Asees Kaur",
+  "Tum Se Hi|Mohit Chauhan",
+  "Deewani Mastani|Shreya Ghoshal",
+  "Kabira|Tochi Raina, Rekha Bhardwaj",
+  "Kal Ho Naa Ho|Sonu Nigam",
+  "Abhi Mujh Mein Kahin|Sonu Nigam",
+  "Pehla Nasha|Udit Narayan, Sadhana Sargam",
+  "Lag Jaa Gale|Lata Mangeshkar",
+  "Kun Faya Kun|A.R. Rahman, Javed Ali, Mohit Chauhan",
+  "Shape of You|Ed Sheeran",
+  "Perfect|Ed Sheeran"
+].forEach((row, i) => {
+  const [title, artist] = row.split("|");
+  const file = title.toLowerCase().replace(/ /g, "-");
+  songs.push({ title, artist, src: `songs/${file}.mp3`, backup: songs[i % 3].src });
+});
+
+const $ = id => document.getElementById(id);
+const audio = $("audio");
+let current = 0;
+let wanted = false; // should the song play after loading?
+audio.volume = 0.7;
+
+const time = s => Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00";
+
+function showArt(song) {
+  const img = $("art");
+  img.hidden = !song.image;
+  if (song.image) { img.src = song.image; img.alt = song.title + " artwork"; }
+  else img.removeAttribute("src");
+}
+$("art").onerror = () => $("art").hidden = true;
+
+function load(index, autoplay) {
+  current = (index + songs.length) % songs.length;
+  const song = songs[current];
+  wanted = autoplay;
+  audio.src = song.src;
+  $("title").textContent = song.title;
+  $("artist").textContent = song.artist;
+  $("progress").value = 0;
+  $("now").textContent = "0:00";
+  showArt(song);
+  drawList();
+  if (autoplay) audio.play().catch(() => {});
+}
+
+function drawList() {
+  $("list").innerHTML = "";
+  songs.forEach((song, i) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.textContent = `${song.title} - ${song.artist}`;
+    if (i === current) b.className = "active";
+    b.onclick = () => load(i, true);
+    li.appendChild(b);
+    $("list").appendChild(li);
+  });
+  const active = $("list").querySelector(".active");
+  if (active) { active.setAttribute("aria-current", "true"); $("list").scrollTop = active.offsetTop - 50; }
+}
+
+$("play").onclick = () => { wanted = audio.paused; wanted ? audio.play().catch(() => {}) : audio.pause(); };
+$("prev").onclick = () => load(current - 1, !audio.paused);
+$("next").onclick = () => load(current + 1, !audio.paused);
+$("volume").oninput = e => audio.volume = e.target.value;
+$("progress").oninput = e => { if (audio.duration) audio.currentTime = e.target.value / 100 * audio.duration; };
+
+audio.onplay = () => { $("play").textContent = "Pause"; $("player").classList.add("playing"); };
+audio.onpause = () => { $("play").textContent = "Play"; $("player").classList.remove("playing"); };
+audio.onloadedmetadata = () => $("total").textContent = time(audio.duration);
+audio.ontimeupdate = () => {
+  $("now").textContent = time(audio.currentTime);
+  $("progress").value = audio.currentTime / audio.duration * 100 || 0;
+};
+audio.onended = () => { if ($("auto").checked) load(current + 1, true); };
+
+$("files").onchange = e => {
+  const first = songs.length;
+  [...e.target.files].forEach(f => songs.push({ title: f.name.replace(/\.[^.]+$/, ""), artist: "My Music", src: URL.createObjectURL(f) }));
+  if (songs.length > first) load(first, true);
+};
+
+// If the mp3 is missing, play a demo tune and say so
+audio.onerror = () => {
+  const song = songs[current];
+  if (!song.backup) return;
+  $("artist").textContent = song.artist + " (" + (song.note || "demo tune") + ")";
+  audio.src = song.backup;
+  if (wanted) audio.play().catch(() => {});
+};
+
+// Official 30 sec previews from Apple's iTunes Search (needs internet)
+songs.filter(song => song.backup).forEach((song, i) => {
+  const callback = "itunes" + i, script = document.createElement("script");
+  window[callback] = data => {
+    const hit = data.results[0];
+    if (!hit) return;
+    if (hit.artworkUrl100) {
+      song.image = hit.artworkUrl100.replace("100x100", "600x600");
+      if (songs[current] === song) showArt(song);
+    }
+    if (!hit.previewUrl) return;
+    song.backup = hit.previewUrl;
+    song.note = "30 sec preview from iTunes";
+    if (songs[current] === song && audio.paused) load(current, false);
+  };
+  const term = encodeURIComponent(song.title + " " + song.artist.split(",")[0]);
+  script.src = `https://itunes.apple.com/search?term=${term}&media=music&entity=song&limit=1&country=in&callback=${callback}`;
+  document.body.appendChild(script);
+});
+
+load(0, false);
+</script>
+<!-- Code injected by live-server -->
+<script>
+	// <![CDATA[  <-- For SVG support
+	if ('WebSocket' in window) {
+		(function () {
+			function refreshCSS() {
+				var sheets = [].slice.call(document.getElementsByTagName("link"));
+				var head = document.getElementsByTagName("head")[0];
+				for (var i = 0; i < sheets.length; ++i) {
+					var elem = sheets[i];
+					var parent = elem.parentElement || head;
+					parent.removeChild(elem);
+					var rel = elem.rel;
+					if (elem.href && typeof rel != "string" || rel.length == 0 || rel.toLowerCase() == "stylesheet") {
+						var url = elem.href.replace(/(&|\?)_cacheOverride=\d+/, '');
+						elem.href = url + (url.indexOf('?') >= 0 ? '&' : '?') + '_cacheOverride=' + (new Date().valueOf());
+					}
+					parent.appendChild(elem);
+				}
+			}
+			var protocol = window.location.protocol === 'http:' ? 'ws://' : 'wss://';
+			var address = protocol + window.location.host + window.location.pathname + '/ws';
+			var socket = new WebSocket(address);
+			socket.onmessage = function (msg) {
+				if (msg.data == 'reload') window.location.reload();
+				else if (msg.data == 'refreshcss') refreshCSS();
+			};
+			if (sessionStorage && !sessionStorage.getItem('IsThisFirstTime_Log_From_LiveServer')) {
+				console.log('Live reload enabled.');
+				sessionStorage.setItem('IsThisFirstTime_Log_From_LiveServer', true);
+			}
+		})();
+	}
+	else {
+		console.error('Upgrade your browser. This Browser is NOT supported WebSocket for Live-Reloading.');
+	}
+	// ]]>
+</script>
+</body>
+</html>
